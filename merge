@@ -1,0 +1,64 @@
+merge into silver_json as sj
+using (
+select 
+initcap(trim(f.value:alert_type)) as Alert_type,
+lower(trim(f.value:severity)) as Severity,
+try_to_timestamp_ntz(f.value:triggered_at::varchar) as Triggered_at,
+trim(raw:device_id) as Device_id,
+upper(trim(raw:event_id)) as Event_id,
+initcap(trim(raw:event_type)) as Event_type,
+raw:metadata:battery_pct as Battery_pct,
+trim(raw:metadata:firmware) as Firmware,
+raw:metadata:signal_rssi as SignalRssI,
+METADATA$ACTION AS action,
+METADATA$ISUPDATE AS isupdate
+from json_stream,
+lateral flatten(input => raw:alerts) as f
+) as js
+on sj.device_id = js.device_id and sj.event_id = js.event_id and sj.alert_type = js.alert_type
+when matched 
+   and js.action = 'DELETE'
+   and js.isupdate = FALSE
+then delete 
+
+when matched
+    and js.action = 'INSERT'
+    and js.isupdate = TRUE
+then update set 
+
+sj.event_type = js.Event_type,
+
+sj.severity = js.Severity,
+
+sj.triggered_at = js.Triggered_at,
+
+sj.battery_pct = js.Battery_pct,
+
+sj.firmware = js.Firmware,
+
+sj.signal_rssi = js.SignalRssi
+when not matched 
+    and js.action = 'INSERT'
+    and js.isupdate = FALSE
+then insert (
+alert_type,
+severity,
+triggered_at,
+device_id,
+event_id,
+event_type,
+battery_pct,
+firmware,
+signal_rssi
+)
+values (
+js.Alert_type,
+js.Severity,
+js.Triggered_at,
+js.Device_id,
+js.Event_id,
+js.Event_type,
+js.Battery_pct,
+js.Firmware,
+js.SignalRssi
+);
