@@ -1,0 +1,10 @@
+create or replace pipe mediteck_schema.patients_csv_pipe
+auto_ingest=TRUE
+as
+copy into  bronze_schema.patients
+from @mediteck_schema.stage/csv/
+pattern ='^patient.*'
+file_format = mediteck_schema.csv_file;
+
+list @mediteck_schema.stage;
+select * from bronze_schema.patients;
