@@ -1,0 +1,40 @@
+-- 1. silver json table (saare json columns ke saath)
+create or replace table silver_json (
+event_id varchar(100),
+event_type varchar(100),
+event_timestamp timestamp_ntz,
+store_id varchar(50),
+zone varchar(50),
+device_id varchar(100),
+sensor varchar(50),
+sensor_value double,
+sensor_unit varchar(20),
+alert_type varchar(100),
+severity varchar(50),
+triggered_at timestamp_ntz,
+battery_pct number(10,2),
+firmware varchar(100),
+signal_rssi number(10,2)
+);
+
+-- 2. bronze json se silver json mein data daalein
+insert into silver_json
+select 
+lower(trim(b.raw:event_id::string)),
+lower(trim(b.raw:event_type::string)),
+try_to_timestamp_ntz(b.raw:timestamp::string),
+lower(trim(b.raw:store_id::string)),
+lower(trim(b.raw:zone::string)),
+lower(trim(b.raw:device_id::string)),
+lower(trim(r.value:sensor::string)),
+r.value:value::double,
+lower(trim(r.value:unit::string)),
+lower(trim(a.value:alert_type::string)),
+lower(trim(a.value:severity::string)),
+try_to_timestamp_ntz(a.value:triggered_at::string),
+b.raw:metadata:battery_pct::number(10,2),
+lower(trim(b.raw:metadata:firmware::string)),
+b.raw:metadata:signal_rssi::number(10,2)
+from bronze_json b,
+lateral flatten(input => b.raw:readings, outer => true) r,
+lateral flatten(input => b.raw:alerts, outer => true) a;
