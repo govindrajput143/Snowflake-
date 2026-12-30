@@ -1,0 +1,183 @@
+
+create or replace table fct_store_iot_daily(
+event_date date,
+store_id varchar(50),
+avg_temp_c double,
+avg_footfall double,
+avg_occupancy_pct double,
+avg_humidity_pct double,
+avg_power_kw double,
+avg_queue_length double,
+device_count int,
+event_count int,
+foreign key(event_date) references dim_date(date_key),
+foreign key(store_id) references dim_store(store_id));
+
+insert into fct_store_iot_daily (
+    event_date,
+    store_id,
+    avg_temp_c,
+    avg_footfall,
+    avg_occupancy_pct,
+    avg_humidity_pct,
+    avg_power_kw,
+    avg_queue_length,
+    device_count,
+    event_count
+)
+select 
+    date(event_timestamp) as event_date,
+    store_id,
+    avg(iff(sensor = 'temp_c', sensor_value, null)) as avg_temp_c,
+    avg(iff(sensor = 'footfall', sensor_value, null)) as avg_footfall,
+    avg(iff(sensor = 'occupancy_pct', sensor_value, null)) as avg_occupancy_pct,
+    avg(iff(sensor = 'humidity_pct', sensor_value, null)) as avg_humidity_pct,
+    avg(iff(sensor = 'power_kw', sensor_value, null)) as avg_power_kw,
+    avg(iff(sensor = 'queue_length', sensor_value, null)) as avg_queue_length,
+    count(distinct device_id) as device_count,
+    count(distinct event_id) as event_count
+from silver_json
+where store_id is not null
+group by 
+    date(event_timestamp),
+    store_id;
+
+
+
+
+create or replace table fct_gross_margin(
+store_id VARCHAR(50),
+category VARCHAR(50),
+store_name VARCHAR(50),
+total_revenue double,
+total_cost double,
+gross_profit double,
+gross_margin_pct double,
+total_units_sold INT,
+total_orders INT,
+foreign key(store_id) references dim_store(store_id));
+
+
+insert into fct_gross_margin
+select 
+store_id,
+category,
+store_name,
+
+SUM(total_amount) AS total_revenue,
+
+SUM(quantity * unit_price) AS total_cost,
+
+SUM(total_amount) - SUM(quantity * unit_price)
+        AS gross_profit,
+((SUM(total_amount) - SUM(quantity * unit_price))
+    / NULLIF(SUM(total_amount), 0)) * 100 AS gross_margin_pct,
+SUM(quantity) AS total_units_sold,
+COUNT(DISTINCT transaction_id) AS total_orders
+
+FROM silver_csv
+GROUP BY
+store_id,
+category,
+store_name;
+
+select * from fct_gross_margin;
+
+create or replace table fct_daily_sales (
+    report_date date,    
+    store_id varchar(50),
+    category varchar(50),
+    store_name varchar(50),
+    total_revenue double,
+    total_units int,
+    total_transactions int,
+    unique_customers int,
+    avg_unit_price double,
+    foreign key(report_date) references dim_date(date_key),
+    foreign key(store_id) references dim_store(store_id)
+);
+
+insert into fct_daily_sales
+select
+    transaction_date,
+    store_id,
+    category,
+    store_name,
+    sum(total_amount),
+    sum(quantity),
+    count(distinct transaction_id),
+    count(distinct customer_id),
+    avg(unit_price)
+from silver_csv
+where category is not null
+group by
+    transaction_date,
+    store_id,
+    category,
+    store_name;
+
+select * from fct_daily_sales;
+
+
+
+create or replace table fct_sale_vs_iot (
+report_date date,
+store_id varchar(50),
+total_revenue double,
+total_units int,
+total_txns int,
+unique_customers int,
+avg_temp_c double,
+avg_footfall double,
+avg_occupancy_pct double,
+avg_power_kw double,
+avg_queue_length double,
+conversion_rate_pct double,
+foreign key(report_date) references dim_date(date_key),
+foreign key(store_id) references dim_store(store_id)
+);
+
+insert into fct_sale_vs_iot (
+report_date,
+store_id,
+total_revenue,
+total_units,
+total_txns,
+unique_customers,
+avg_temp_c,
+avg_footfall,
+
+avg_occupancy_pct,
+avg_power_kw,
+avg_queue_length,
+conversion_rate_pct
+)
+select 
+coalesce(s.report_date, i.event_date) as report_date,
+coalesce(s.store_id, i.store_id) as store_id,
+s.total_revenue,
+s.total_units,
+s.total_txns,
+s.unique_customers,
+i.avg_temp_c,
+i.avg_footfall,
+i.avg_occupancy_pct,
+i.avg_power_kw,
+i.avg_queue_length,
+round((s.total_txns / nullif(i.avg_footfall, 0)) * 100, 2) as conversion_rate_pct
+from (
+select 
+report_date,
+store_id,
+sum(total_revenue) as total_revenue,
+sum(total_units) as total_units,
+sum(total_transactions) as total_txns,
+sum(unique_customers) as unique_customers
+from fct_daily_sales
+group by report_date, store_id
+) s
+full outer join fct_store_iot_daily i
+on s.report_date = i.event_date
+and s.store_id = i.store_id;
+
+select * from fct_sale_vs_iot;
